@@ -1,0 +1,18 @@
+{
+  "folders": [
+    {
+      "name": "WorkPulse Backend",
+      "path": "backend"
+    },
+    {
+      "name": "WorkPulse Frontend",
+      "path": "frontend"
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/__pycache__": true,
+      "**/node_modules": true
+    }
+  }
+}

@@ -1,0 +1,164 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-workpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-workpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the PostgreSQL service}
+      REDIS_URL: redis://redis:6379/0
+      SOCKETIO_MESSAGE_QUEUE: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a unique JWT_SECRET_KEY of at least 32 characters}
+      CORS_ORIGINS: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      FRONTEND_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      MAIL_SERVER: ${MAIL_SERVER:?Set MAIL_SERVER}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:?Set MAIL_FROM_ADDRESS}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      UPLOAD_FOLDER: /app/instance/uploads
+      PRIVATE_DOCUMENTS_DIR: /app/instance/employee_documents
+      PRIVATE_TASK_FILES_DIR: /app/instance/task_files
+      PRIVATE_LEAVE_FILES_DIR: /app/instance/leave_documents
+      PRIVATE_REPORT_FILES_DIR: /app/instance/daily_report_files
+      PRIVATE_FIELD_FILES_DIR: /app/instance/field_activity_files
+      PRIVATE_CANDIDATE_FILES_DIR: /app/instance/candidate_files
+      PRIVATE_PERFORMANCE_FILES_DIR: /app/instance/performance_files
+      BACKUP_DIR: ${BACKUP_DIR:-/app/instance/backups}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-90}
+      BACKUP_SCHEDULE_HOUR: ${BACKUP_SCHEDULE_HOUR:-2}
+      BACKUP_SCHEDULE_MINUTE: ${BACKUP_SCHEDULE_MINUTE:-30}
+      SYSTEM_EVENT_RETENTION_DAYS: ${SYSTEM_EVENT_RETENTION_DAYS:-90}
+    volumes:
+      - uploads_data:/app/instance/uploads
+      - employee_documents_data:/app/instance/employee_documents
+      - task_files_data:/app/instance/task_files
+      - leave_files_data:/app/instance/leave_documents
+      - report_files_data:/app/instance/daily_report_files
+      - field_activity_files_data:/app/instance/field_activity_files
+      - candidate_files_data:/app/instance/candidate_files
+      - performance_files_data:/app/instance/performance_files
+      - database_backups_data:/app/instance/backups
+    expose:
+      - "5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  celery_worker:
+    build: ./backend
+    command: celery -A celery_app.celery worker --loglevel=info
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the PostgreSQL service}
+      REDIS_URL: redis://redis:6379/0
+      SOCKETIO_MESSAGE_QUEUE: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a unique JWT_SECRET_KEY of at least 32 characters}
+      MAIL_SERVER: ${MAIL_SERVER:?Set MAIL_SERVER}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:?Set MAIL_FROM_ADDRESS}
+      CORS_ORIGINS: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      FRONTEND_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      BACKUP_DIR: ${BACKUP_DIR:-/app/instance/backups}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-90}
+      BACKUP_SCHEDULE_HOUR: ${BACKUP_SCHEDULE_HOUR:-2}
+      BACKUP_SCHEDULE_MINUTE: ${BACKUP_SCHEDULE_MINUTE:-30}
+      SYSTEM_EVENT_RETENTION_DAYS: ${SYSTEM_EVENT_RETENTION_DAYS:-90}
+    volumes:
+      - database_backups_data:/app/instance/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  celery_beat:
+    build: ./backend
+    command: celery -A celery_app.celery beat --loglevel=info
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL for the PostgreSQL service}
+      REDIS_URL: redis://redis:6379/0
+      SOCKETIO_MESSAGE_QUEUE: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a unique JWT_SECRET_KEY of at least 32 characters}
+      MAIL_SERVER: ${MAIL_SERVER:?Set MAIL_SERVER}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:?Set MAIL_FROM_ADDRESS}
+      CORS_ORIGINS: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      FRONTEND_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      WORKPULSE_TIMEZONE: ${WORKPULSE_TIMEZONE:-UTC}
+      BACKUP_DIR: ${BACKUP_DIR:-/app/instance/backups}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-90}
+      BACKUP_SCHEDULE_HOUR: ${BACKUP_SCHEDULE_HOUR:-2}
+      BACKUP_SCHEDULE_MINUTE: ${BACKUP_SCHEDULE_MINUTE:-30}
+      SYSTEM_EVENT_RETENTION_DAYS: ${SYSTEM_EVENT_RETENTION_DAYS:-90}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  uploads_data:
+  employee_documents_data:
+  task_files_data:
+  leave_files_data:
+  report_files_data:
+  field_activity_files_data:
+  candidate_files_data:
+  performance_files_data:
+  database_backups_data:
